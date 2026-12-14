@@ -4,6 +4,7 @@ import type { BacklogClientRegistry } from './utils/backlogClientRegistry.js';
 import type { Client } from 'backlog-js';
 import { DescriptionHelper } from './createDescriptionHelper';
 import { describe, it, expect, vi, type Mock } from 'vite-plus/test';
+import { z } from 'zod';
 import { allTools } from './tools/tools';
 import { buildToolsetGroup } from './utils/toolsetUtils.js';
 import { wrapServerWithToolRegistry } from './utils/wrapServerWithToolRegistry.js';
@@ -60,6 +61,7 @@ describe('registerTools', () => {
       prefix: '',
       maxTokens: 5000,
       useOrganization: false,
+      readOnly: false,
     });
     expect(mockServer.registerTool).toHaveBeenCalledTimes(
       spaceToolSet.tools.length
@@ -87,6 +89,7 @@ describe('registerTools', () => {
       prefix: 'backlog.',
       maxTokens: 5000,
       useOrganization: false,
+      readOnly: false,
     });
 
     const calledToolNames = (mockServer.registerTool as Mock).mock.calls.map(
@@ -113,6 +116,7 @@ describe('registerTools', () => {
       prefix: 'backlog.',
       maxTokens: 5000,
       useOrganization: false,
+      readOnly: false,
     });
 
     const calledToolNames = (mockServer.registerTool as Mock).mock.calls.map(
@@ -142,6 +146,7 @@ describe('registerTools', () => {
       maxTokens: 1000,
       prefix: '',
       useOrganization: false,
+      readOnly: false,
     });
 
     expect(mockServer.registerTool).toHaveBeenCalledTimes(
@@ -168,6 +173,7 @@ describe('registerTools', () => {
       maxTokens: 1000,
       prefix: '',
       useOrganization: false,
+      readOnly: false,
     });
 
     const calledToolNames = (mockServer.registerTool as Mock).mock.calls.map(
@@ -202,6 +208,7 @@ describe('registerTools', () => {
       // what the operator chose to call it.
       prefix: 'backlog.',
       useOrganization: false,
+      readOnly: false,
     });
 
     const annotationsByName = new Map(
@@ -245,6 +252,7 @@ describe('registerTools', () => {
           maxTokens: 1000,
           prefix: 'backlog.',
           useOrganization: false,
+          readOnly: false,
         }
       );
 
@@ -279,11 +287,104 @@ describe('registerTools', () => {
       maxTokens: 1000,
       prefix: '',
       useOrganization: true,
+      readOnly: false,
     });
 
     expect(composeNativeContentToolHandler).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'get_issue_attachment' }),
       expect.objectContaining({ useOrganization: true })
     );
+  });
+
+  describe('read-only mode', () => {
+    const registeredCalls = (readOnly: boolean) => {
+      const mockServer = wrapServerWithToolRegistry({
+        registerTool: vi.fn(),
+      } as unknown as McpServer);
+      registerTools(
+        mockServer,
+        buildToolsetGroup(mockBacklog, mockHelper, ['all'], mockRegistry),
+        {
+          useFields: false,
+          maxTokens: 1000,
+          prefix: 'backlog.',
+          useOrganization: false,
+          readOnly,
+        }
+      );
+      return (mockServer.registerTool as Mock).mock.calls;
+    };
+
+    it('registers only tools annotated as read-only', () => {
+      const calls = registeredCalls(true);
+
+      expect(calls.length).toBeGreaterThan(0);
+      for (const [, config] of calls) {
+        expect(config.annotations?.readOnlyHint).toBe(true);
+      }
+    });
+
+    it('keeps every read-only tool, native content tools included', () => {
+      const readOnlyNames = registeredCalls(true).map(([name]) => name);
+      const expected = registeredCalls(false)
+        .filter(([, config]) => config.annotations?.readOnlyHint === true)
+        .map(([name]) => name);
+
+      expect(readOnlyNames).toEqual(expected);
+      expect(readOnlyNames).toContain('backlog.get_issue_attachment');
+    });
+
+    it.each([
+      'backlog.add_issue',
+      'backlog.update_issue',
+      'backlog.delete_issue',
+      'backlog.remove_related_issue',
+      'backlog.mark_notification_as_read',
+      'backlog.reset_unread_notification_count',
+    ])('leaves out %s', (name) => {
+      const names = registeredCalls(true).map(([registered]) => registered);
+
+      expect(names).not.toContain(name);
+    });
+
+    it('leaves out a tool whose verb has no annotations', () => {
+      const mockServer = wrapServerWithToolRegistry({
+        registerTool: vi.fn(),
+      } as unknown as McpServer);
+      const tool = (name: string) => ({
+        name,
+        description: name,
+        schema: z.object({}),
+        outputFields: [],
+        returnsList: false,
+        handler: vi.fn(),
+      });
+
+      registerTools(
+        mockServer,
+        {
+          toolsets: [
+            {
+              name: 'test',
+              description: 'test',
+              enabled: true,
+              tools: [tool('get_widget'), tool('archive_widget')],
+            },
+          ],
+        },
+        {
+          useFields: false,
+          maxTokens: 1000,
+          prefix: '',
+          useOrganization: false,
+          readOnly: true,
+        }
+      );
+
+      const names = (mockServer.registerTool as Mock).mock.calls.map(
+        ([name]) => name
+      );
+      expect(names).toEqual(['get_widget']);
+    });
   });
 });

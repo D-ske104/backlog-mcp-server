@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vite-plus/test';
+import { describe, it, expect, afterEach, vi } from 'vite-plus/test';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { z } from 'zod';
@@ -253,6 +253,128 @@ describe('runHttpMcpServer', () => {
       });
 
       expect(res.status).toBe(403);
+    });
+  });
+
+  describe('X-MCP-Readonly', () => {
+    const createReadOnlyAwareServer = ({
+      readOnlyRequested,
+    }: {
+      readOnlyRequested: boolean;
+    }): BacklogMCPServer => {
+      const server = createServer();
+      if (!readOnlyRequested) {
+        server.registerOnce('delete_issue', 'test tool', z.object({}), () => ({
+          content: [],
+        }));
+      }
+      return server;
+    };
+
+    const listTools = (port: number, headers: Record<string, string> = {}) =>
+      send(port, {
+        headers: { 'mcp-method': 'tools/list', ...headers },
+        body: modernToolsList,
+      });
+
+    it('serves every tool without the header', async () => {
+      const port = await start({ createServer: createReadOnlyAwareServer });
+      const res = await listTools(port);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toContain('delete_issue');
+    });
+
+    it.each(['true', 'TRUE', '1', 'yes', 'on', 'readonly'])(
+      'narrows the tools for %j',
+      async (value) => {
+        const port = await start({ createServer: createReadOnlyAwareServer });
+        const res = await listTools(port, { 'x-mcp-readonly': value });
+
+        expect(res.status).toBe(200);
+        expect(res.body).toContain('ping');
+        expect(res.body).not.toContain('delete_issue');
+      }
+    );
+
+    it.each(['', 'false', 'FALSE', '0', 'no', 'off', 'n', 'f', ' Off '])(
+      'serves every tool for %j',
+      async (value) => {
+        const port = await start({ createServer: createReadOnlyAwareServer });
+        const res = await listTools(port, { 'x-mcp-readonly': value });
+
+        expect(res.status).toBe(200);
+        expect(res.body).toContain('delete_issue');
+      }
+    );
+
+    it('refuses to call a tool left out by the header', async () => {
+      const deleted = vi.fn();
+      const port = await start({
+        createServer: ({ readOnlyRequested }) => {
+          const server = createServer();
+          if (!readOnlyRequested) {
+            server.registerOnce(
+              'delete_issue',
+              'test tool',
+              z.object({}),
+              () => {
+                deleted();
+                return { content: [] };
+              }
+            );
+          }
+          return server;
+        },
+      });
+
+      const res = await send(port, {
+        headers: {
+          'x-mcp-readonly': 'true',
+          'mcp-method': 'tools/call',
+          'mcp-name': 'delete_issue',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'delete_issue',
+            arguments: {},
+            _meta: MODERN_ENVELOPE,
+          },
+        }),
+      });
+
+      expect(deleted).not.toHaveBeenCalled();
+      expect(JSON.parse(res.body).error).toMatchObject({
+        code: -32602,
+        message: 'Tool delete_issue not found',
+      });
+    });
+
+    it('narrows the tools for a 2025-era request', async () => {
+      const port = await start({ createServer: createReadOnlyAwareServer });
+      const legacyToolsList = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+        params: {},
+      });
+      const send2025 = (headers: Record<string, string>) =>
+        send(port, {
+          headers: { 'mcp-protocol-version': '2025-06-18', ...headers },
+          body: legacyToolsList,
+        });
+
+      const full = await send2025({});
+      const narrowed = await send2025({ 'x-mcp-readonly': 'true' });
+
+      expect(full.status).toBe(200);
+      expect(full.body).toContain('delete_issue');
+      expect(narrowed.status).toBe(200);
+      expect(narrowed.body).toContain('ping');
+      expect(narrowed.body).not.toContain('delete_issue');
     });
   });
 

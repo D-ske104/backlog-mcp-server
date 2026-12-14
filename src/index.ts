@@ -109,6 +109,12 @@ const argv = yargs(hideBin(process.argv))
     describe: 'Optional string prefix to prepend to all generated outputs',
     default: env.get('PREFIX').default('').asString(),
   })
+  .option('read-only', {
+    type: 'boolean',
+    describe:
+      'Register only read-only tools. Over HTTP, a request can also ask for this with the X-MCP-Readonly header, but cannot turn it off',
+    default: env.get('READ_ONLY').default('false').asBool(),
+  })
   .option('export-descriptions', {
     type: 'boolean',
     // Deprecated alias. yargs ignores unknown flags, so dropping it would not fail loudly:
@@ -169,6 +175,7 @@ const mcpOption = {
   maxTokens,
   prefix,
   useOrganization: clientRegistry.isMultiOrganization,
+  readOnly: argv.readOnly,
 };
 
 // Shared by every server the factory produces so the tool tree is not rebuilt per request.
@@ -187,7 +194,7 @@ reportUnknownOverrideKeys({
   mcpOption,
 });
 
-const createServer = () =>
+const createServer = ({ readOnlyRequested }: { readOnlyRequested: boolean }) =>
   createBacklogMcpServer({
     version,
     useFields,
@@ -197,6 +204,7 @@ const createServer = () =>
     enabledToolsets,
     mcpOption,
     toolsetGroup: sharedToolsetGroup,
+    readOnlyRequested,
   });
 
 if (argv.exportDescriptions) {
@@ -285,7 +293,7 @@ async function main() {
 
   // serveStdio owns the era decision for the connection: it pins one instance
   // from the factory, serving both 2026-07-28 and 2025-era clients.
-  serveStdio(createServer, {
+  serveStdio(() => createServer({ readOnlyRequested: false }), {
     onerror: (err) => logger.error({ err }, 'MCP stdio error'),
   });
   logger.info('Backlog MCP Server running on stdio');

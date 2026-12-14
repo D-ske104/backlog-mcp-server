@@ -241,6 +241,28 @@ ENABLE_TOOLSETS="space,project,issue"
 
 > 🧩 ヒント: `project` ツールセットは、他の多くのツールがエントリポイントとしてプロジェクトデータに依存しているため、強く推奨されます。
 
+### 読み取り専用モード
+
+Backlog からデータを読み取るツールだけを公開するには、`--read-only`（または `READ_ONLY=true`）を付けてサーバーを起動します。データを作成・更新・削除するツールは登録されないため、ツール一覧に表示されず、呼び出すこともできません。登録されるのは、ツールアノテーションが `readOnlyHint: true` のツール（名前が `get_`、`count_`、`list_` で始まるもの）だけです。既読状態だけを変える `mark_*` と `reset_*` も `readOnlyHint: false` なので除外されます。
+
+HTTP トランスポートでは、[GitHub の MCP サーバー](https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md)と同じく、クライアントがリクエストに `X-MCP-Readonly` ヘッダーを付けて読み取り専用モードを指定することもできます。値が `false`、`0`、`no`、`off`、`n`、`f`、空文字列のいずれでもなければ有効になります。ヘッダーはツールを絞ることはできても、広げることはできません。`--read-only` で起動したサーバーでは、ヘッダーの値にかかわらず書き込みツールは使えません。
+
+例（Claude Code の `.mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "backlog": {
+      "type": "http",
+      "url": "http://127.0.0.1:3333/mcp",
+      "headers": { "X-MCP-Readonly": "true" }
+    }
+  }
+}
+```
+
+> **注意:** ヘッダーはクライアント側が決める値です。自分で設定したエージェントに書き込みツールを渡さないためには使えますが、サーバーに到達できる他者を止めるものではありません。このサーバー経由の書き込みを確実に止めるには `--read-only` を使ってください。また、Backlog の API キーや OAuth トークン自体は、このサーバーの外では書き込みにも使えます。
+
 ## 利用可能なツール
 
 以下のような Backlog 機能に対応するツールを提供しています：
@@ -561,6 +583,7 @@ pnpm test
 - `--enable-toolsets <toolsets...>`: 有効にするツールセットを指定します（カンマ区切りまたは複数の引数）。デフォルトは "all" です。
   例：`--enable-toolsets space,project` または `--enable-toolsets issue --enable-toolsets git`
   利用可能なツールセット：`space`、`project`、`issue`、`wiki`、`git`、`notifications`。
+- `--read-only`: 読み取り専用のツールだけを登録します。HTTP では `X-MCP-Readonly` ヘッダーでリクエストごとに指定することもできます。[読み取り専用モード](#読み取り専用モード)を参照してください。
 
 例：
 
