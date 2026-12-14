@@ -13,6 +13,7 @@ import { Hono } from 'hono';
 import type { BacklogOAuthConfig } from './auth/backlogOAuthConfig.js';
 import type { TokenStore } from './auth/tokenStore.js';
 import { logger } from './utils/logger.js';
+import { parseReadOnlyValue } from './utils/readOnly.js';
 import type { BacklogMCPServer } from './utils/wrapServerWithToolRegistry.js';
 
 type RunHttpMcpServerOptions = {
@@ -36,15 +37,6 @@ type HttpMcpServerHandle = {
 const LOCALHOST_BINDS = ['127.0.0.1', 'localhost', '::1'];
 
 const READ_ONLY_HEADER = 'X-MCP-Readonly';
-
-// Parsed as github-mcp-server parses it: anything but a recognised false value
-// turns read-only on, so a typo narrows the tool list rather than widening it.
-const READ_ONLY_FALSE_VALUES = ['', 'false', '0', 'no', 'off', 'n', 'f'];
-
-const isReadOnlyRequested = (request: Request | undefined): boolean =>
-  !READ_ONLY_FALSE_VALUES.includes(
-    (request?.headers.get(READ_ONLY_HEADER) ?? '').trim().toLowerCase()
-  );
 
 export const runHttpMcpServer = async (
   options: RunHttpMcpServerOptions
@@ -113,7 +105,11 @@ export const runHttpMcpServer = async (
   // request. `legacy` defaults to 'stateless', which keeps 2025-era clients working.
   const mcpHandler = createMcpHandler(
     ({ requestInfo }) =>
-      createServer({ readOnlyRequested: isReadOnlyRequested(requestInfo) }),
+      createServer({
+        readOnlyRequested: parseReadOnlyValue(
+          requestInfo?.headers.get(READ_ONLY_HEADER)
+        ),
+      }),
     {
       responseMode: enableJsonResponse ? 'json' : 'auto',
       onerror: (err) => logger.error({ err }, 'MCP handler error'),

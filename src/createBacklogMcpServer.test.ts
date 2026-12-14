@@ -174,18 +174,6 @@ describe('createBacklogMcpServer', () => {
     );
   });
 
-  it('publishes a tools/list cache hint when the tool list is fixed', () => {
-    createBacklogMcpServer(baseConfig);
-    expect(McpServer).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        cacheHints: {
-          'tools/list': { ttlMs: 5 * 60 * 1000, cacheScope: 'public' },
-        },
-      })
-    );
-  });
-
   it('caps the number of elements a tool input may contain', () => {
     createBacklogMcpServer(baseConfig);
     expect(McpServer).toHaveBeenCalledWith(
@@ -216,8 +204,10 @@ describe('createBacklogMcpServer', () => {
       }
     );
 
+    // Without `--read-only` the list varies with the header, so a shared cache
+    // could hand one caller's list to another.
     it.each([
-      { cli: false, header: false, cacheScope: 'public' },
+      { cli: false, header: false, cacheScope: 'private' },
       { cli: false, header: true, cacheScope: 'private' },
       { cli: true, header: false, cacheScope: 'public' },
       { cli: true, header: true, cacheScope: 'public' },

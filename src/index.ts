@@ -15,6 +15,7 @@ import {
   createOAuthBacklogClientRegistry,
 } from './utils/backlogClientRegistry.js';
 import { logger } from './utils/logger.js';
+import { readOnlyCliOption } from './utils/readOnly.js';
 import { buildToolsetGroup } from './utils/toolsetUtils.js';
 import packageJson from '../package.json' with { type: 'json' };
 
@@ -109,12 +110,7 @@ const argv = yargs(hideBin(process.argv))
     describe: 'Optional string prefix to prepend to all generated outputs',
     default: env.get('PREFIX').default('').asString(),
   })
-  .option('read-only', {
-    type: 'boolean',
-    describe:
-      'Register only read-only tools. Over HTTP, a request can also ask for this with the X-MCP-Readonly header, but cannot turn it off',
-    default: env.get('READ_ONLY').default('false').asBool(),
-  })
+  .option('read-only', readOnlyCliOption)
   .option('export-descriptions', {
     type: 'boolean',
     // Deprecated alias. yargs ignores unknown flags, so dropping it would not fail loudly:
@@ -175,7 +171,7 @@ const mcpOption = {
   maxTokens,
   prefix,
   useOrganization: clientRegistry.isMultiOrganization,
-  readOnly: argv.readOnly,
+  readOnly: argv.readOnly ?? env.get('READ_ONLY').default('false').asBool(),
 };
 
 // Shared by every server the factory produces so the tool tree is not rebuilt per request.

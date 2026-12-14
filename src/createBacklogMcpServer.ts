@@ -45,11 +45,9 @@ export function createBacklogMcpServer({
   readOnlyRequested = false,
 }: CreateBacklogMcpServerConfig): BacklogMCPServer {
   const readOnly = mcpOption.readOnly || readOnlyRequested;
-  // Without the header the list depends only on CLI flags and environment, so
-  // any cache may keep it. A header-narrowed list differs between callers of
-  // one URL, so a shared cache must not hand it to a caller that sent none.
-  const toolListCacheScope =
-    readOnlyRequested && !mcpOption.readOnly ? 'private' : 'public';
+  // Unless `--read-only` fixes it, the list depends on X-MCP-Readonly, so callers
+  // of one URL may see different lists and none of them may come from a shared cache.
+  const toolListCacheScope = mcpOption.readOnly ? 'public' : 'private';
 
   const server = wrapServerWithToolRegistry(
     new McpServer(
