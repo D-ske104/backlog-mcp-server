@@ -268,6 +268,12 @@ Using selective toolsets can be helpful if the toolset list is too large for you
 
 > 🧩 Tip: `project` toolset is highly recommended, as many other tools rely on project data as an entry point.
 
+### Read-only Mode
+
+To expose only the tools that read from Backlog, start the server with `--read-only` (or `READ_ONLY=true`). Tools that create, update or delete data are not registered, so they neither appear in the tool list nor can be called. Only tools annotated `readOnlyHint: true` are registered: those whose names start with `get_`, `count_` or `list_`. `mark_*` and `reset_*` change only read state, but they carry `readOnlyHint: false` and are left out too.
+
+> **Note:** Read-only mode limits only the tools this server exposes. Your Backlog API key or OAuth token can still write outside this server.
+
 ## Available Tools
 
 ### Toolset: `space`
@@ -690,6 +696,7 @@ The server supports several command line options:
 - `--enable-toolsets <toolsets...>`: Specify which toolsets to enable (comma-separated or multiple arguments). Defaults to "all".
   Example: `--enable-toolsets space,project` or `--enable-toolsets issue --enable-toolsets git`
   Available toolsets: `space`, `project`, `issue`, `wiki`, `git`, `notifications`.
+- `--read-only`: Register only read-only tools. See [Read-only Mode](#read-only-mode).
 
 Example:
 
