@@ -279,6 +279,7 @@ async function main() {
         port: argv.httpPort,
         path: httpPath,
         oauth: !!oauthConfig,
+        readOnly: mcpOption.readOnly,
       },
       oauthConfig
         ? 'Backlog MCP Server listening (Streamable HTTP + OAuth)'
@@ -292,7 +293,10 @@ async function main() {
   serveStdio(() => createServer({ readOnlyRequested: false }), {
     onerror: (err) => logger.error({ err }, 'MCP stdio error'),
   });
-  logger.info('Backlog MCP Server running on stdio');
+  logger.info(
+    { transport: 'stdio', readOnly: mcpOption.readOnly },
+    'Backlog MCP Server running on stdio'
+  );
 }
 
 main().catch((error) => {
