@@ -22,13 +22,11 @@ export type CreateBacklogMcpServerConfig = {
   mcpOption: MCPOptions;
   /** Shared by servers from one factory so the tool tree is built once, not per request. Never mutated. */
   toolsetGroup?: ToolsetGroup;
+  /** Set when the HTTP request carries `X-MCP-Readonly`. Narrows `mcpOption.readOnly`, never widens it. */
+  readOnlyRequested?: boolean;
 };
 
-// The tool list is fixed for the process lifetime: it only depends on CLI flags
-// and environment, so clients may cache it.
-const TOOL_LIST_CACHE_HINT = {
-  'tools/list': { ttlMs: 5 * 60 * 1000, cacheScope: 'public' },
-} as const;
+const TOOL_LIST_TTL_MS = 5 * 60 * 1000;
 
 // CVE-2026-111768 — the SDK applies no limit by default, so one tools/call with
 // a huge array or object exhausts memory during validation. The largest real
@@ -44,7 +42,13 @@ export function createBacklogMcpServer({
   enabledToolsets,
   mcpOption,
   toolsetGroup: sharedToolsetGroup,
+  readOnlyRequested = false,
 }: CreateBacklogMcpServerConfig): BacklogMCPServer {
+  const readOnly = mcpOption.readOnly || readOnlyRequested;
+  // Unless `--read-only` fixes it, the list depends on X-MCP-Readonly, so callers
+  // of one URL may see different lists and none of them may come from a shared cache.
+  const toolListCacheScope = mcpOption.readOnly ? 'public' : 'private';
+
   const server = wrapServerWithToolRegistry(
     new McpServer(
       {
@@ -53,7 +57,12 @@ export function createBacklogMcpServer({
         version,
       },
       {
-        cacheHints: TOOL_LIST_CACHE_HINT,
+        cacheHints: {
+          'tools/list': {
+            ttlMs: TOOL_LIST_TTL_MS,
+            cacheScope: toolListCacheScope,
+          },
+        },
         maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
       }
     )
@@ -67,7 +76,7 @@ export function createBacklogMcpServer({
       enabledToolsets,
       clientRegistry
     );
-  registerTools(server, toolsetGroup, mcpOption);
+  registerTools(server, toolsetGroup, { ...mcpOption, readOnly });
 
   // `list_organizations` only matters with more than one space, the same condition
   // under which the `organization` parameter is published.
@@ -77,7 +86,7 @@ export function createBacklogMcpServer({
       organizationTools(clientRegistry, descriptionHelper),
       // `list_organizations` tells callers what may go in `organization`; scoping it to one
       // organization would be circular.
-      { ...mcpOption, useOrganization: false }
+      { ...mcpOption, readOnly, useOrganization: false }
     );
   }
 

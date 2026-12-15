@@ -190,7 +190,7 @@ reportUnknownOverrideKeys({
   mcpOption,
 });
 
-const createServer = () =>
+const createServer = ({ readOnlyRequested }: { readOnlyRequested: boolean }) =>
   createBacklogMcpServer({
     version,
     useFields,
@@ -200,6 +200,7 @@ const createServer = () =>
     enabledToolsets,
     mcpOption,
     toolsetGroup: sharedToolsetGroup,
+    readOnlyRequested,
   });
 
 if (argv.exportDescriptions) {
@@ -289,7 +290,7 @@ async function main() {
 
   // serveStdio owns the era decision for the connection: it pins one instance
   // from the factory, serving both 2026-07-28 and 2025-era clients.
-  serveStdio(createServer, {
+  serveStdio(() => createServer({ readOnlyRequested: false }), {
     onerror: (err) => logger.error({ err }, 'MCP stdio error'),
   });
   logger.info(

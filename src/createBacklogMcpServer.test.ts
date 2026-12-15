@@ -174,18 +174,6 @@ describe('createBacklogMcpServer', () => {
     );
   });
 
-  it('publishes a tools/list cache hint when the tool list is fixed', () => {
-    createBacklogMcpServer(baseConfig);
-    expect(McpServer).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        cacheHints: {
-          'tools/list': { ttlMs: 5 * 60 * 1000, cacheScope: 'public' },
-        },
-      })
-    );
-  });
-
   it('caps the number of elements a tool input may contain', () => {
     createBacklogMcpServer(baseConfig);
     expect(McpServer).toHaveBeenCalledWith(
@@ -196,20 +184,50 @@ describe('createBacklogMcpServer', () => {
 
   describe('read-only mode', () => {
     it.each([
-      { cli: false, readOnly: false },
-      { cli: true, readOnly: true },
+      { cli: false, header: false, readOnly: false },
+      { cli: false, header: true, readOnly: true },
+      { cli: true, header: false, readOnly: true },
+      { cli: true, header: true, readOnly: true },
     ])(
-      'registers with readOnly $readOnly (--read-only $cli)',
-      ({ cli, readOnly }) => {
+      'registers with readOnly $readOnly (--read-only $cli, X-MCP-Readonly $header)',
+      ({ cli, header, readOnly }) => {
         createBacklogMcpServer({
           ...baseConfig,
           mcpOption: { ...mcpOption, readOnly: cli },
+          readOnlyRequested: header,
         });
 
         expect(registerTools).toHaveBeenCalledTimes(2);
         for (const [, , options] of vi.mocked(registerTools).mock.calls) {
           expect(options.readOnly).toBe(readOnly);
         }
+      }
+    );
+
+    // Without `--read-only` the list varies with the header, so a shared cache
+    // could hand one caller's list to another.
+    it.each([
+      { cli: false, header: false, cacheScope: 'private' },
+      { cli: false, header: true, cacheScope: 'private' },
+      { cli: true, header: false, cacheScope: 'public' },
+      { cli: true, header: true, cacheScope: 'public' },
+    ])(
+      'marks the tools/list cache $cacheScope (--read-only $cli, X-MCP-Readonly $header)',
+      ({ cli, header, cacheScope }) => {
+        createBacklogMcpServer({
+          ...baseConfig,
+          mcpOption: { ...mcpOption, readOnly: cli },
+          readOnlyRequested: header,
+        });
+
+        expect(McpServer).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            cacheHints: {
+              'tools/list': { ttlMs: 5 * 60 * 1000, cacheScope },
+            },
+          })
+        );
       }
     );
   });

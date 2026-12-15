@@ -13,6 +13,7 @@ import { Hono } from 'hono';
 import type { BacklogOAuthConfig } from './auth/backlogOAuthConfig.js';
 import type { TokenStore } from './auth/tokenStore.js';
 import { logger } from './utils/logger.js';
+import { parseReadOnlyValue } from './utils/readOnly.js';
 import type { BacklogMCPServer } from './utils/wrapServerWithToolRegistry.js';
 
 type RunHttpMcpServerOptions = {
@@ -23,7 +24,7 @@ type RunHttpMcpServerOptions = {
   enableJsonResponse: boolean;
   allowedHosts?: string[];
   allowedOrigins?: string[];
-  createServer: () => BacklogMCPServer;
+  createServer: (options: { readOnlyRequested: boolean }) => BacklogMCPServer;
   oauthConfig?: BacklogOAuthConfig;
   tokenStore?: TokenStore;
 };
@@ -34,6 +35,8 @@ type HttpMcpServerHandle = {
 };
 
 const LOCALHOST_BINDS = ['127.0.0.1', 'localhost', '::1'];
+
+const READ_ONLY_HEADER = 'X-MCP-Readonly';
 
 export const runHttpMcpServer = async (
   options: RunHttpMcpServerOptions
@@ -100,10 +103,18 @@ export const runHttpMcpServer = async (
 
   // MCP 2026-07-28 removed protocol sessions, so a fresh server is built per
   // request. `legacy` defaults to 'stateless', which keeps 2025-era clients working.
-  const mcpHandler = createMcpHandler(() => createServer(), {
-    responseMode: enableJsonResponse ? 'json' : 'auto',
-    onerror: (err) => logger.error({ err }, 'MCP handler error'),
-  });
+  const mcpHandler = createMcpHandler(
+    ({ requestInfo }) =>
+      createServer({
+        readOnlyRequested: parseReadOnlyValue(
+          requestInfo?.headers.get(READ_ONLY_HEADER)
+        ),
+      }),
+    {
+      responseMode: enableJsonResponse ? 'json' : 'auto',
+      onerror: (err) => logger.error({ err }, 'MCP handler error'),
+    }
+  );
 
   // The bearer middleware owns the OAuth request context: it scopes the access
   // token around this dispatch and converts a Backlog rejection into a 401.

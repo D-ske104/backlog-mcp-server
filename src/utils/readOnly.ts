@@ -19,7 +19,8 @@ export const readOnlyCliOption = {
   // yargs ignores unknown flags, so a `--readonly` would otherwise start a
   // server that writes.
   alias: 'readonly',
-  describe: 'Register only read-only tools (defaults to READ_ONLY)',
+  describe:
+    'Register only read-only tools (defaults to READ_ONLY). Over HTTP, a request can also ask for this with the X-MCP-Readonly header, but cannot turn it off',
   // A repeated flag arrives as an array; any occurrence asking for read-only wins.
   coerce: (value: string | boolean | (string | boolean)[]): boolean =>
     [value].flat().some(parseCliValue),
