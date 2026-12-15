@@ -13,7 +13,7 @@ import { Hono } from 'hono';
 import type { BacklogOAuthConfig } from './auth/backlogOAuthConfig.js';
 import type { TokenStore } from './auth/tokenStore.js';
 import { logger } from './utils/logger.js';
-import { parseReadOnlyValue } from './utils/readOnly.js';
+import { parseReadOnlyValue, readOnlyMcpPath } from './utils/readOnly.js';
 import type { BacklogMCPServer } from './utils/wrapServerWithToolRegistry.js';
 
 type RunHttpMcpServerOptions = {
@@ -64,6 +64,7 @@ export const runHttpMcpServer = async (
   const app = new Hono<{ Variables: { authInfo?: AuthInfo } }>();
   const isLocalhostBind = LOCALHOST_BINDS.includes(host);
   const oauthEnabled = !!(oauthConfig && tokenStore);
+  const readOnlyPath = readOnlyMcpPath(mcpPath);
 
   // Before the Host/Origin guards: an LB health check (AWS ALB) sends the target
   // address as `Host`, so a guarded /health could only answer 403. Exempting it
@@ -95,46 +96,55 @@ export const runHttpMcpServer = async (
       await import('./auth/bearerAuthMiddleware.js');
 
     app.route('/', createOAuthRoutes(oauthConfig, tokenStore, mcpPath));
-    app.use(
-      mcpPath,
-      createBearerAuthMiddleware(tokenStore, oauthConfig, mcpPath)
-    );
+    // Tokens are not bound to a resource: one issued for either path works on both.
+    for (const path of [mcpPath, readOnlyPath]) {
+      app.use(path, createBearerAuthMiddleware(tokenStore, oauthConfig, path));
+    }
   }
 
   // MCP 2026-07-28 removed protocol sessions, so a fresh server is built per
   // request. `legacy` defaults to 'stateless', which keeps 2025-era clients working.
-  const mcpHandler = createMcpHandler(
-    ({ requestInfo }) =>
-      createServer({
-        readOnlyRequested: parseReadOnlyValue(
-          requestInfo?.headers.get(READ_ONLY_HEADER)
-        ),
-      }),
-    {
-      responseMode: enableJsonResponse ? 'json' : 'auto',
-      onerror: (err) => logger.error({ err }, 'MCP handler error'),
-    }
-  );
+  // Read-only is fixed per route, not read back from the URL: Hono decodes
+  // `/mcp/%72eadonly` and routes it here, but its `pathname` stays encoded.
+  const createHandler = (readOnlyByPath: boolean) =>
+    createMcpHandler(
+      ({ requestInfo }) =>
+        createServer({
+          readOnlyRequested:
+            readOnlyByPath ||
+            parseReadOnlyValue(requestInfo?.headers.get(READ_ONLY_HEADER)),
+        }),
+      {
+        responseMode: enableJsonResponse ? 'json' : 'auto',
+        onerror: (err) => logger.error({ err }, 'MCP handler error'),
+      }
+    );
+  const mcpHandlers = [
+    { path: mcpPath, handler: createHandler(false) },
+    { path: readOnlyPath, handler: createHandler(true) },
+  ];
 
   // The bearer middleware owns the OAuth request context: it scopes the access
   // token around this dispatch and converts a Backlog rejection into a 401.
-  app.all(mcpPath, async (c) => {
-    const authInfo = oauthEnabled ? c.get('authInfo') : undefined;
+  for (const { path, handler } of mcpHandlers) {
+    app.all(path, async (c) => {
+      const authInfo = oauthEnabled ? c.get('authInfo') : undefined;
 
-    try {
-      return await mcpHandler.fetch(c.req.raw, { authInfo });
-    } catch (error) {
-      logger.error({ err: error }, 'Error handling MCP request');
-      return c.json(
-        {
-          jsonrpc: '2.0',
-          error: { code: -32603, message: 'Internal server error' },
-          id: null,
-        },
-        500
-      );
-    }
-  });
+      try {
+        return await handler.fetch(c.req.raw, { authInfo });
+      } catch (error) {
+        logger.error({ err: error }, 'Error handling MCP request');
+        return c.json(
+          {
+            jsonrpc: '2.0',
+            error: { code: -32603, message: 'Internal server error' },
+            id: null,
+          },
+          500
+        );
+      }
+    });
+  }
 
   const httpServer = await new Promise<Server>((resolve, reject) => {
     const srv = serve({ fetch: app.fetch, port, hostname: host }, () =>
@@ -144,11 +154,7 @@ export const runHttpMcpServer = async (
   });
 
   const shutdown = async () => {
-    try {
-      await mcpHandler.close();
-    } catch {
-      /* ignore */
-    }
+    await Promise.allSettled(mcpHandlers.map(({ handler }) => handler.close()));
     httpServer.closeAllConnections();
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   };
