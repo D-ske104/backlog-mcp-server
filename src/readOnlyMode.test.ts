@@ -57,7 +57,7 @@ describe('read-only mode over HTTP', () => {
       path: '/mcp',
       version: '0.0.0',
       enableJsonResponse: true,
-      createServer: () =>
+      createServer: ({ readOnlyRequested }) =>
         createBacklogMcpServer({
           version: '0.0.0',
           useFields: false,
@@ -67,6 +67,7 @@ describe('read-only mode over HTTP', () => {
           enabledToolsets: ['all'],
           mcpOption,
           toolsetGroup,
+          readOnlyRequested,
         }),
     });
     shutdowns.push(handle.shutdown);
@@ -76,7 +77,8 @@ describe('read-only mode over HTTP', () => {
   const request = async (
     port: number,
     method: string,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    headers: Record<string, string> = {}
   ) => {
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
@@ -86,6 +88,7 @@ describe('read-only mode over HTTP', () => {
         'mcp-protocol-version': MODERN_PROTOCOL_VERSION,
         'mcp-method': method,
         ...(typeof params.name === 'string' ? { 'mcp-name': params.name } : {}),
+        ...headers,
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -98,19 +101,19 @@ describe('read-only mode over HTTP', () => {
     return res.json();
   };
 
-  const listTools = async (port: number) => {
-    const { result } = await request(port, 'tools/list', {});
+  const listTools = async (port: number, headers?: Record<string, string>) => {
+    const { result } = await request(port, 'tools/list', {}, headers);
     return result as { tools: ListedTool[]; cacheScope?: string };
   };
 
-  it('serves write tools without --read-only', async () => {
+  it('serves write tools without --read-only or the header', async () => {
     const port = await start({ readOnly: false });
     const { tools, cacheScope } = await listTools(port);
 
     expect(names(tools)).toContain('get_issue');
     expect(names(tools)).toContain('add_issue');
     expect(names(tools)).toContain('delete_issue');
-    expect(cacheScope).toBe('public');
+    expect(cacheScope).toBe('private');
   });
 
   it('serves only read-only tools with --read-only', async () => {
@@ -130,6 +133,43 @@ describe('read-only mode over HTTP', () => {
       name: 'delete_issue',
       arguments: { issueKey: 'PROJ-1' },
     });
+
+    expect(error).toMatchObject({
+      code: -32602,
+      message: 'Tool delete_issue not found',
+    });
+  });
+
+  it('serves only read-only tools for X-MCP-Readonly', async () => {
+    const port = await start({ readOnly: false });
+    const full = await listTools(port);
+    const { tools, cacheScope } = await listTools(port, {
+      'x-mcp-readonly': 'true',
+    });
+
+    expect(names(tools)).toEqual(readOnlyNames(full.tools));
+    expect(cacheScope).toBe('private');
+  });
+
+  it('keeps --read-only when the header asks for writes', async () => {
+    const port = await start({ readOnly: true });
+    const full = await listTools(await start({ readOnly: false }));
+    const { tools, cacheScope } = await listTools(port, {
+      'x-mcp-readonly': 'false',
+    });
+
+    expect(names(tools)).toEqual(readOnlyNames(full.tools));
+    expect(cacheScope).toBe('public');
+  });
+
+  it('refuses a write tool called under X-MCP-Readonly', async () => {
+    const port = await start({ readOnly: false });
+    const { error } = await request(
+      port,
+      'tools/call',
+      { name: 'delete_issue', arguments: { issueKey: 'PROJ-1' } },
+      { 'x-mcp-readonly': 'true' }
+    );
 
     expect(error).toMatchObject({
       code: -32602,
