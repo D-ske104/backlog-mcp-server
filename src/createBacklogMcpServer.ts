@@ -22,7 +22,7 @@ export type CreateBacklogMcpServerConfig = {
   mcpOption: MCPOptions;
   /** Shared by servers from one factory so the tool tree is built once, not per request. Never mutated. */
   toolsetGroup?: ToolsetGroup;
-  /** Set when the HTTP request carries `X-MCP-Readonly`. Narrows `mcpOption.readOnly`, never widens it. */
+  /** Set when the HTTP request carries `X-MCP-Readonly` or targets `<path>/readonly`. Narrows `mcpOption.readOnly`, never widens it. */
   readOnlyRequested?: boolean;
 };
 

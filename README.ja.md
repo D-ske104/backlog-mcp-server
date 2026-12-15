@@ -177,14 +177,15 @@ node build/index.js --transport http --http-host 0.0.0.0 --http-port 3333 \
 
 OAuth有効時、サーバーは以下のOAuthエンドポイントを自動的に公開します：
 
-| エンドポイント                                  | 説明                                                                                     |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `GET /.well-known/oauth-authorization-server`   | OAuth認可サーバーメタデータ（[RFC 8414](https://datatracker.ietf.org/doc/html/rfc8414)） |
-| `GET /.well-known/oauth-protected-resource/mcp` | OAuthリソースメタデータ（[RFC 9728](https://datatracker.ietf.org/doc/html/rfc9728)）     |
-| `POST /register`                                | 動的クライアント登録（[RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591)）        |
-| `GET /authorize`                                | 認可エンドポイント（Backlog OAuthへリダイレクト）                                        |
-| `GET /callback`                                 | Backlog OAuthコールバック                                                                |
-| `POST /token`                                   | トークンエンドポイント（認可コード＆リフレッシュトークン）                               |
+| エンドポイント                                           | 説明                                                                                       |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `GET /.well-known/oauth-authorization-server`            | OAuth認可サーバーメタデータ（[RFC 8414](https://datatracker.ietf.org/doc/html/rfc8414)）   |
+| `GET /.well-known/oauth-protected-resource/mcp`          | OAuthリソースメタデータ（[RFC 9728](https://datatracker.ietf.org/doc/html/rfc9728)）       |
+| `GET /.well-known/oauth-protected-resource/mcp/readonly` | 読み取り専用の URL のリソースメタデータ（[読み取り専用モード](#読み取り専用モード)を参照） |
+| `POST /register`                                         | 動的クライアント登録（[RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591)）          |
+| `GET /authorize`                                         | 認可エンドポイント（Backlog OAuthへリダイレクト）                                          |
+| `GET /callback`                                          | Backlog OAuthコールバック                                                                  |
+| `POST /token`                                            | トークンエンドポイント（認可コード＆リフレッシュトークン）                                 |
 
 MCP認可仕様に対応するMCPクライアントは、これらのエンドポイントを自動的に使用します。
 
@@ -261,7 +262,22 @@ HTTP トランスポートでは、[GitHub の MCP サーバー](https://github.
 }
 ```
 
-> **注意:** ヘッダーはクライアント側が決める値です。自分で設定したエージェントに書き込みツールを渡さないためには使えますが、サーバーに到達できる他者を止めるものではありません。このサーバー経由の書き込みを確実に止めるには `--read-only` を使ってください。また、Backlog の API キーや OAuth トークン自体は、このサーバーの外では書き込みにも使えます。
+ヘッダーを送れず、URL だけを登録できるクライアントでは、GitHub の MCP サーバーと同じく `<path>/readonly`（既定では `/mcp/readonly`、パスが `/` のときは `/readonly`）を使えます。この URL へのリクエストは、`X-MCP-Readonly: false` を付けても常に読み取り専用で処理されます。
+
+```json
+{
+  "mcpServers": {
+    "backlog": {
+      "type": "http",
+      "url": "http://127.0.0.1:3333/mcp/readonly"
+    }
+  }
+}
+```
+
+[OAuth](#oauth-20-認証リモートmcp) を有効にしている場合、読み取り専用の URL には専用の Protected Resource Metadata（`/.well-known/oauth-protected-resource/mcp/readonly`）があり、`/authorize` と `/token` はこの URL を `resource` として受け付けます。アクセストークンは取得した URL に紐づきません。GitHub の MCP サーバーと同じく、`/mcp/readonly` で取得したトークンで `/mcp` も呼び出せます。
+
+> **注意:** ヘッダーも URL も、クライアント側が決めるものです。自分で設定したエージェントに書き込みツールを渡さないためには使えますが、サーバーに到達できる他者を止めるものではありません。読み取り専用の URL で取得したトークンを持つクライアントも、`/mcp` で書き込めます。このサーバー経由の書き込みを確実に止めるには `--read-only` を使ってください。また、Backlog の API キーや OAuth トークン自体は、このサーバーの外では書き込みにも使えます。
 
 ## 利用可能なツール
 
@@ -583,7 +599,7 @@ pnpm test
 - `--enable-toolsets <toolsets...>`: 有効にするツールセットを指定します（カンマ区切りまたは複数の引数）。デフォルトは "all" です。
   例：`--enable-toolsets space,project` または `--enable-toolsets issue --enable-toolsets git`
   利用可能なツールセット：`space`、`project`、`issue`、`wiki`、`git`、`notifications`。
-- `--read-only`: 読み取り専用のツールだけを登録します。HTTP では `X-MCP-Readonly` ヘッダーでリクエストごとに指定することもできます。[読み取り専用モード](#読み取り専用モード)を参照してください。
+- `--read-only`: 読み取り専用のツールだけを登録します。HTTP では `X-MCP-Readonly` ヘッダーか `<path>/readonly` の URL で、リクエストごとに指定することもできます。[読み取り専用モード](#読み取り専用モード)を参照してください。
 
 例：
 

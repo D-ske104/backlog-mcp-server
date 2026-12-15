@@ -76,6 +76,30 @@ describe('createOAuthRoutes', () => {
     });
   });
 
+  describe('GET /.well-known/oauth-protected-resource/mcp/readonly', () => {
+    it('returns metadata naming the read-only path as the resource', async () => {
+      const res = await app.request(
+        '/.well-known/oauth-protected-resource/mcp/readonly'
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.resource).toBe('https://mcp.example.com/mcp/readonly');
+      expect(body.authorization_servers).toEqual(['https://mcp.example.com']);
+    });
+
+    it('serves /readonly when the MCP path is the root', async () => {
+      const rootApp = createOAuthRoutes(config, store, '/');
+
+      const res = await rootApp.request(
+        '/.well-known/oauth-protected-resource/readonly'
+      );
+      expect(res.status).toBe(200);
+      expect((await res.json()).resource).toBe(
+        'https://mcp.example.com/readonly'
+      );
+    });
+  });
+
   describe('POST /register', () => {
     it('registers a client with https redirect_uri', async () => {
       const res = await app.request('/register', {
@@ -326,6 +350,47 @@ describe('createOAuthRoutes', () => {
       expect(location).toContain('error=invalid_target');
       expect(location).toContain('iss=https%3A%2F%2Fmcp.example.com');
     });
+
+    describe('resource', () => {
+      const authorize = (resource: string) => {
+        store.registerClient({
+          client_id: 'c1',
+          client_id_issued_at: 0,
+          client_secret_expires_at: 0,
+          redirect_uris: ['https://client.example.com/cb'],
+        });
+        const params = new URLSearchParams({
+          client_id: 'c1',
+          redirect_uri: 'https://client.example.com/cb',
+          response_type: 'code',
+          code_challenge: 'ch',
+          code_challenge_method: 'S256',
+          resource,
+        });
+        return app.request(`/authorize?${params}`, { redirect: 'manual' });
+      };
+
+      it.each([
+        'https://mcp.example.com/mcp',
+        'https://mcp.example.com/mcp/readonly',
+      ])('accepts %s', async (resource) => {
+        const res = await authorize(resource);
+        expect(res.status).toBe(302);
+        expect(res.headers.get('location')).toContain(
+          'OAuth2AccessRequest.action'
+        );
+      });
+
+      it.each([
+        'https://mcp.example.com/mcp/other',
+        'https://mcp.example.com/mcp/readonly/',
+        'https://mcp.example.com/readonly',
+      ])('rejects %s', async (resource) => {
+        const res = await authorize(resource);
+        expect(res.status).toBe(302);
+        expect(res.headers.get('location')).toContain('error=invalid_target');
+      });
+    });
   });
 
   describe('GET /callback', () => {
@@ -565,6 +630,74 @@ describe('createOAuthRoutes', () => {
       const json = await res.json();
       expect(json.error).toBe('invalid_grant');
       expect(json.error_description).toContain('resource');
+    });
+
+    describe('a code authorized for the read-only resource', () => {
+      const readOnlyResource = 'https://mcp.example.com/mcp/readonly';
+
+      const authorizeReadOnly = async (): Promise<string> => {
+        const { challenge } = makePkce();
+        store.registerClient({
+          client_id: 'c1',
+          client_secret: 's1',
+          client_id_issued_at: 0,
+          client_secret_expires_at: 0,
+          redirect_uris: ['https://client.example.com/cb'],
+        });
+        const params = new URLSearchParams({
+          client_id: 'c1',
+          redirect_uri: 'https://client.example.com/cb',
+          response_type: 'code',
+          code_challenge: challenge,
+          code_challenge_method: 'S256',
+          resource: readOnlyResource,
+        });
+        const authorizeRes = await app.request(`/authorize?${params}`, {
+          redirect: 'manual',
+        });
+        const backlogState = new URL(
+          authorizeRes.headers.get('location')!
+        ).searchParams.get('state')!;
+        const callbackRes = await app.request(
+          `/callback?code=bl-code&state=${backlogState}`,
+          { redirect: 'manual' }
+        );
+        return new URL(callbackRes.headers.get('location')!).searchParams.get(
+          'code'
+        )!;
+      };
+
+      const redeem = (code: string, resource: string) =>
+        app.request('/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'authorization_code',
+            client_id: 'c1',
+            client_secret: 's1',
+            code,
+            code_verifier: makePkce().verifier,
+            redirect_uri: 'https://client.example.com/cb',
+            resource,
+          }).toString(),
+        });
+
+      it('is redeemed for the read-only resource', async () => {
+        const res = await redeem(await authorizeReadOnly(), readOnlyResource);
+        expect(res.status).toBe(200);
+        expect((await res.json()).access_token).toBeDefined();
+      });
+
+      it.each(['https://mcp.example.com/mcp', 'https://wrong.example.com/mcp'])(
+        'is not redeemed for %s',
+        async (resource) => {
+          const res = await redeem(await authorizeReadOnly(), resource);
+          expect(res.status).toBe(400);
+          const json = await res.json();
+          expect(json.error).toBe('invalid_grant');
+          expect(json.error_description).toBe('resource mismatch');
+        }
+      );
     });
 
     it('rejects expired refresh token', async () => {
