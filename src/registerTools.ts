@@ -18,6 +18,7 @@ type RegisterOptions<TTool extends RegistrableTool> = {
   server: BacklogMCPServer;
   toolsets: { enabled: boolean; tools: TTool[] }[];
   prefix: string;
+  readOnly: boolean;
   // Returns the schema rather than mutating the definition: one toolset group
   // is shared across per-request servers.
   prepareTool: (tool: TTool) => {
@@ -33,12 +34,13 @@ export function registerTools(
   toolsetGroup: ToolsetGroup,
   options: MCPOptions
 ) {
-  const { useFields, maxTokens, prefix, useOrganization } = options;
+  const { useFields, maxTokens, prefix, useOrganization, readOnly } = options;
 
   registerToolsets({
     server,
     toolsets: toolsetGroup.toolsets,
     prefix,
+    readOnly,
     prepareTool: (tool) =>
       composeToolHandler(tool, {
         useFields,
@@ -57,6 +59,7 @@ export function registerTools(
       tools: toolset.nativeContentTools ?? [],
     })),
     prefix,
+    readOnly,
     prepareTool: (tool) =>
       composeNativeContentToolHandler(tool, {
         errorHandler: backlogErrorHandler,
@@ -69,6 +72,7 @@ function registerToolsets<TTool extends RegistrableTool>({
   server,
   toolsets,
   prefix,
+  readOnly,
   prepareTool,
 }: RegisterOptions<TTool>) {
   for (const toolset of toolsets) {
@@ -77,6 +81,15 @@ function registerToolsets<TTool extends RegistrableTool>({
     }
 
     for (const tool of toolset.tools) {
+      // Derived from the bare name, so that `--prefix` cannot change what a
+      // client is told the tool does.
+      const annotations = toolAnnotationsFor(tool.name);
+      // An unknown verb has no annotations and so counts as a write: a new tool
+      // stays out of read-only mode until its verb is classified.
+      if (readOnly && annotations?.readOnlyHint !== true) {
+        continue;
+      }
+
       const toolNameWithPrefix = `${prefix}${tool.name}`;
       const { schema, handler } = prepareTool(tool);
 
@@ -85,9 +98,7 @@ function registerToolsets<TTool extends RegistrableTool>({
         tool.description,
         schema,
         handler,
-        // Derived from the bare name, so that `--prefix` cannot change what a
-        // client is told the tool does.
-        toolAnnotationsFor(tool.name)
+        annotations
       );
     }
   }

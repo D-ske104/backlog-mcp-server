@@ -40,6 +40,7 @@ describe('createBacklogMcpServer', () => {
     maxTokens: 50000,
     prefix: '',
     useOrganization: true,
+    readOnly: false,
   };
 
   const baseConfig = {
@@ -190,6 +191,26 @@ describe('createBacklogMcpServer', () => {
     expect(McpServer).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS })
+    );
+  });
+
+  describe('read-only mode', () => {
+    it.each([
+      { cli: false, readOnly: false },
+      { cli: true, readOnly: true },
+    ])(
+      'registers with readOnly $readOnly (--read-only $cli)',
+      ({ cli, readOnly }) => {
+        createBacklogMcpServer({
+          ...baseConfig,
+          mcpOption: { ...mcpOption, readOnly: cli },
+        });
+
+        expect(registerTools).toHaveBeenCalledTimes(2);
+        for (const [, , options] of vi.mocked(registerTools).mock.calls) {
+          expect(options.readOnly).toBe(readOnly);
+        }
+      }
     );
   });
 });

@@ -15,6 +15,7 @@ import {
   createOAuthBacklogClientRegistry,
 } from './utils/backlogClientRegistry.js';
 import { logger } from './utils/logger.js';
+import { readOnlyCliOption } from './utils/readOnly.js';
 import { buildToolsetGroup } from './utils/toolsetUtils.js';
 import packageJson from '../package.json' with { type: 'json' };
 
@@ -109,6 +110,7 @@ const argv = yargs(hideBin(process.argv))
     describe: 'Optional string prefix to prepend to all generated outputs',
     default: env.get('PREFIX').default('').asString(),
   })
+  .option('read-only', readOnlyCliOption)
   .option('export-descriptions', {
     type: 'boolean',
     // Deprecated alias. yargs ignores unknown flags, so dropping it would not fail loudly:
@@ -169,6 +171,7 @@ const mcpOption = {
   maxTokens,
   prefix,
   useOrganization: clientRegistry.isMultiOrganization,
+  readOnly: argv.readOnly ?? env.get('READ_ONLY').default('false').asBool(),
 };
 
 // Shared by every server the factory produces so the tool tree is not rebuilt per request.
@@ -275,6 +278,7 @@ async function main() {
         port: argv.httpPort,
         path: httpPath,
         oauth: !!oauthConfig,
+        readOnly: mcpOption.readOnly,
       },
       oauthConfig
         ? 'Backlog MCP Server listening (Streamable HTTP + OAuth)'
@@ -288,7 +292,10 @@ async function main() {
   serveStdio(createServer, {
     onerror: (err) => logger.error({ err }, 'MCP stdio error'),
   });
-  logger.info('Backlog MCP Server running on stdio');
+  logger.info(
+    { transport: 'stdio', readOnly: mcpOption.readOnly },
+    'Backlog MCP Server running on stdio'
+  );
 }
 
 main().catch((error) => {

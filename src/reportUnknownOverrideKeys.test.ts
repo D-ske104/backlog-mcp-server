@@ -25,6 +25,7 @@ describe('reportUnknownOverrideKeys', () => {
       maxTokens: 50000,
       prefix: '',
       useOrganization: false,
+      readOnly: false,
     },
   };
 
