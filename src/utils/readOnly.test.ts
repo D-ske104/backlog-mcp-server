@@ -38,6 +38,12 @@ describe('readOnlyCliOption', () => {
     [['--read-only=TRUE']],
     [['--read-only=1']],
     [['--read-only=yes']],
+    [['--readonly']],
+    [['--readonly=true']],
+    [['--read-only', '--read-only']],
+    [['--read-only', '--no-read-only']],
+    [['--read-only=false', '--read-only=true']],
+    [['--readonly', '--read-only=false']],
   ])('turns read-only on for %j', (args) => {
     expect(parse(args)).toBe(true);
   });
@@ -47,6 +53,9 @@ describe('readOnlyCliOption', () => {
     [['--read-only=0']],
     [['--read-only', 'false']],
     [['--no-read-only']],
+    [['--readonly=false']],
+    [['--no-readonly']],
+    [['--read-only=false', '--read-only=0']],
   ])('turns read-only off for %j', (args) => {
     expect(parse(args)).toBe(false);
   });
