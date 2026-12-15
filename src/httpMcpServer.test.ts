@@ -30,6 +30,20 @@ const createServer = (): BacklogMCPServer => {
   return server;
 };
 
+const createReadOnlyAwareServer = ({
+  readOnlyRequested,
+}: {
+  readOnlyRequested: boolean;
+}): BacklogMCPServer => {
+  const server = createServer();
+  if (!readOnlyRequested) {
+    server.registerOnce('delete_issue', 'test tool', z.object({}), () => ({
+      content: [],
+    }));
+  }
+  return server;
+};
+
 type RawResponse = {
   status: number;
   headers: Record<string, string | string[] | undefined>;
@@ -257,20 +271,6 @@ describe('runHttpMcpServer', () => {
   });
 
   describe('X-MCP-Readonly', () => {
-    const createReadOnlyAwareServer = ({
-      readOnlyRequested,
-    }: {
-      readOnlyRequested: boolean;
-    }): BacklogMCPServer => {
-      const server = createServer();
-      if (!readOnlyRequested) {
-        server.registerOnce('delete_issue', 'test tool', z.object({}), () => ({
-          content: [],
-        }));
-      }
-      return server;
-    };
-
     const listTools = (port: number, headers: Record<string, string> = {}) =>
       send(port, {
         headers: { 'mcp-method': 'tools/list', ...headers },
@@ -375,6 +375,143 @@ describe('runHttpMcpServer', () => {
       expect(narrowed.status).toBe(200);
       expect(narrowed.body).toContain('ping');
       expect(narrowed.body).not.toContain('delete_issue');
+    });
+  });
+
+  describe('<path>/readonly', () => {
+    const listTools = (
+      port: number,
+      path: string,
+      headers: Record<string, string> = {}
+    ) =>
+      send(port, {
+        path,
+        headers: { 'mcp-method': 'tools/list', ...headers },
+        body: modernToolsList,
+      });
+
+    // Hono decodes the path before routing, so this reaches the read-only route.
+    it('serves a percent-encoded path read-only', async () => {
+      const port = await start({ createServer: createReadOnlyAwareServer });
+      const res = await listTools(port, '/mcp/%72eadonly');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toContain('ping');
+      expect(res.body).not.toContain('delete_issue');
+    });
+
+    it('serves /readonly when the MCP path is the root', async () => {
+      const port = await start({
+        path: '/',
+        createServer: createReadOnlyAwareServer,
+      });
+      const full = await listTools(port, '/');
+      const narrowed = await listTools(port, '/readonly');
+
+      expect(full.body).toContain('delete_issue');
+      expect(narrowed.status).toBe(200);
+      expect(narrowed.body).toContain('ping');
+      expect(narrowed.body).not.toContain('delete_issue');
+    });
+
+    it('serves a 2025-era request read-only', async () => {
+      const port = await start({ createServer: createReadOnlyAwareServer });
+      const res = await send(port, {
+        path: '/mcp/readonly',
+        headers: { 'mcp-protocol-version': '2025-06-18' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/list',
+          params: {},
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toContain('ping');
+      expect(res.body).not.toContain('delete_issue');
+    });
+
+    it('rejects a foreign Host header', async () => {
+      const port = await start({ createServer: createReadOnlyAwareServer });
+      const res = await listTools(port, '/mcp/readonly', {
+        host: 'evil.example.com',
+      });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('rejects a foreign Origin header', async () => {
+      const port = await start({ createServer: createReadOnlyAwareServer });
+      const res = await listTools(port, '/mcp/readonly', {
+        origin: 'http://evil.example.com',
+      });
+
+      expect(res.status).toBe(403);
+    });
+
+    describe('under OAuth', () => {
+      const oauthConfig: BacklogOAuthConfig = {
+        clientId: 'cid',
+        clientSecret: 'csecret',
+        backlogDomain: 'example.backlog.com',
+        serverBaseUrl: 'https://mcp.example.com',
+      };
+
+      const startOAuth = (store: ReturnType<typeof createTokenStore>) =>
+        start({
+          createServer: createReadOnlyAwareServer,
+          oauthConfig,
+          tokenStore: store,
+        });
+
+      it('points resource_metadata at the read-only metadata', async () => {
+        const port = await startOAuth(createTokenStore());
+        const res = await listTools(port, '/mcp/readonly');
+
+        expect(res.status).toBe(401);
+        expect(res.headers['www-authenticate']).toBe(
+          `Bearer resource_metadata="${oauthConfig.serverBaseUrl}/.well-known/oauth-protected-resource/mcp/readonly"`
+        );
+      });
+
+      it('publishes metadata naming the read-only path as the resource', async () => {
+        const port = await startOAuth(createTokenStore());
+        const res = await send(port, {
+          method: 'GET',
+          path: '/.well-known/oauth-protected-resource/mcp/readonly',
+        });
+
+        expect(res.status).toBe(200);
+        expect(JSON.parse(res.body).resource).toBe(
+          `${oauthConfig.serverBaseUrl}/mcp/readonly`
+        );
+      });
+
+      // Tokens are not bound to a resource, as in github-mcp-server.
+      it('accepts the same token on both paths', async () => {
+        const store = createTokenStore();
+        store.storeMcpToken('mcp-token', {
+          backlogAccessToken: 'bl-token',
+          clientId: 'c1',
+          expiresAt: Date.now() + 3600_000,
+        });
+        store.cacheVerification(
+          'mcp-token',
+          { token: 'bl-token', clientId: '1', scopes: [], expiresAt: 0 },
+          300_000
+        );
+        const port = await startOAuth(store);
+        const authorization = { authorization: 'Bearer mcp-token' };
+
+        const narrowed = await listTools(port, '/mcp/readonly', authorization);
+        const full = await listTools(port, '/mcp', authorization);
+
+        expect(narrowed.status).toBe(200);
+        expect(narrowed.body).not.toContain('delete_issue');
+        expect(full.status).toBe(200);
+        expect(full.body).toContain('delete_issue');
+      });
     });
   });
 

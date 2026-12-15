@@ -204,14 +204,15 @@ node build/index.js --transport http --http-host 0.0.0.0 --http-port 3333 \
 
 The server automatically exposes the following OAuth endpoints when OAuth is enabled:
 
-| Endpoint                                        | Description                                                                                     |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `GET /.well-known/oauth-authorization-server`   | OAuth Authorization Server Metadata ([RFC 8414](https://datatracker.ietf.org/doc/html/rfc8414)) |
-| `GET /.well-known/oauth-protected-resource/mcp` | OAuth Protected Resource Metadata ([RFC 9728](https://datatracker.ietf.org/doc/html/rfc9728))   |
-| `POST /register`                                | Dynamic Client Registration ([RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591))         |
-| `GET /authorize`                                | Authorization endpoint (redirects to Backlog OAuth)                                             |
-| `GET /callback`                                 | Backlog OAuth callback                                                                          |
-| `POST /token`                                   | Token endpoint (authorization code & refresh token)                                             |
+| Endpoint                                                 | Description                                                                                     |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /.well-known/oauth-authorization-server`            | OAuth Authorization Server Metadata ([RFC 8414](https://datatracker.ietf.org/doc/html/rfc8414)) |
+| `GET /.well-known/oauth-protected-resource/mcp`          | OAuth Protected Resource Metadata ([RFC 9728](https://datatracker.ietf.org/doc/html/rfc9728))   |
+| `GET /.well-known/oauth-protected-resource/mcp/readonly` | The same metadata for the read-only URL (see [Read-only Mode](#read-only-mode))                 |
+| `POST /register`                                         | Dynamic Client Registration ([RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591))         |
+| `GET /authorize`                                         | Authorization endpoint (redirects to Backlog OAuth)                                             |
+| `GET /callback`                                          | Backlog OAuth callback                                                                          |
+| `POST /token`                                            | Token endpoint (authorization code & refresh token)                                             |
 
 MCP clients that support the MCP authorization specification will use these endpoints automatically.
 
@@ -288,7 +289,22 @@ For example, in Claude Code's `.mcp.json`:
 }
 ```
 
-> **Note:** The header is set by the client. It keeps write tools away from an agent you configure, but does not stop anyone else who can reach the server. To make sure no write goes through this server, use `--read-only`. Your Backlog API key or OAuth token can still write outside this server.
+A client that can register a URL but cannot send headers can use `<path>/readonly` instead (`/mcp/readonly` by default, or `/readonly` when the path is `/`), as in GitHub's MCP server. Requests to this URL are always read-only, even with `X-MCP-Readonly: false`.
+
+```json
+{
+  "mcpServers": {
+    "backlog": {
+      "type": "http",
+      "url": "http://127.0.0.1:3333/mcp/readonly"
+    }
+  }
+}
+```
+
+With [OAuth](#oauth-20-authentication-remote-mcp) enabled, the read-only URL has its own Protected Resource Metadata at `/.well-known/oauth-protected-resource/mcp/readonly`, and `/authorize` and `/token` accept it as the `resource`. Access tokens are not bound to the URL they were obtained for: as in GitHub's MCP server, a token obtained through `/mcp/readonly` also works on `/mcp`.
+
+> **Note:** The header and the URL are chosen by the client. They keep write tools away from an agent you configure, but do not stop anyone else who can reach the server, including a client holding a token obtained through the read-only URL. To make sure no write goes through this server, use `--read-only`. Your Backlog API key or OAuth token can still write outside this server.
 
 ## Available Tools
 
@@ -712,7 +728,7 @@ The server supports several command line options:
 - `--enable-toolsets <toolsets...>`: Specify which toolsets to enable (comma-separated or multiple arguments). Defaults to "all".
   Example: `--enable-toolsets space,project` or `--enable-toolsets issue --enable-toolsets git`
   Available toolsets: `space`, `project`, `issue`, `wiki`, `git`, `notifications`.
-- `--read-only`: Register only read-only tools. Over HTTP, a request can also ask for this with the `X-MCP-Readonly` header. See [Read-only Mode](#read-only-mode).
+- `--read-only`: Register only read-only tools. Over HTTP, a request can also ask for this with the `X-MCP-Readonly` header or the `<path>/readonly` URL. See [Read-only Mode](#read-only-mode).
 
 Example:
 

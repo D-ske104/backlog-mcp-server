@@ -9,6 +9,7 @@ import {
 } from './backlogOAuthClient.js';
 import type { TokenStore, OAuthClientInfo } from './tokenStore.js';
 import { logger } from '../utils/logger.js';
+import { readOnlyMcpPath } from '../utils/readOnly.js';
 
 const AUTH_CODE_TTL_MS = 10 * 60 * 1000;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -74,7 +75,9 @@ export function createOAuthRoutes(
   const app = new Hono();
   const { serverBaseUrl } = config;
   const callbackUrl = `${serverBaseUrl}/callback`;
-  const resourceUri = `${serverBaseUrl}${mcpPath}`;
+  const resourcePaths = [mcpPath, readOnlyMcpPath(mcpPath)];
+  const resourceUris = resourcePaths.map((path) => `${serverBaseUrl}${path}`);
+  const [defaultResourceUri] = resourceUris;
 
   // RFC 8414 — OAuth Authorization Server Metadata
   app.get('/.well-known/oauth-authorization-server', (c) => {
@@ -93,15 +96,18 @@ export function createOAuthRoutes(
     });
   });
 
-  // RFC 9728 — OAuth Protected Resource Metadata
-  const prm = mcpPath === '/' ? '' : mcpPath;
-  app.get(`/.well-known/oauth-protected-resource${prm}`, (c) => {
-    c.header('Cache-Control', 'public, max-age=3600');
-    return c.json({
-      resource: resourceUri,
-      authorization_servers: [serverBaseUrl],
+  // RFC 9728 §3.3 — `resource` must equal the URL the metadata was fetched for,
+  // so each path gets its own document.
+  for (const path of resourcePaths) {
+    const prm = path === '/' ? '' : path;
+    app.get(`/.well-known/oauth-protected-resource${prm}`, (c) => {
+      c.header('Cache-Control', 'public, max-age=3600');
+      return c.json({
+        resource: `${serverBaseUrl}${path}`,
+        authorization_servers: [serverBaseUrl],
+      });
     });
-  });
+  }
 
   // Dynamic Client Registration (RFC 7591)
   app.post('/register', async (c) => {
@@ -292,7 +298,7 @@ export function createOAuthRoutes(
       return c.redirect(url.href, 302);
     }
 
-    if (resource && resource !== resourceUri) {
+    if (resource && !resourceUris.includes(resource)) {
       const url = new URL(effectiveRedirectUri);
       url.searchParams.set('error', 'invalid_target');
       url.searchParams.set('error_description', 'Invalid resource parameter');
@@ -306,7 +312,7 @@ export function createOAuthRoutes(
       mcpClientId: clientId,
       codeChallenge,
       redirectUri: effectiveRedirectUri,
-      resource: resource ?? resourceUri,
+      resource: resource ?? defaultResourceUri,
       scopes: scope ? scope.split(' ') : [],
       state,
       createdAt: Date.now(),

@@ -41,6 +41,30 @@ describe('createBearerAuthMiddleware', () => {
     expect(res.headers.get('www-authenticate')).toContain('resource_metadata');
   });
 
+  it.each([
+    ['/mcp', '/.well-known/oauth-protected-resource/mcp'],
+    ['/mcp/readonly', '/.well-known/oauth-protected-resource/mcp/readonly'],
+    ['/', '/.well-known/oauth-protected-resource'],
+    ['/readonly', '/.well-known/oauth-protected-resource/readonly'],
+  ])(
+    'points resource_metadata on %s at %s',
+    async (resourcePath, metadataPath) => {
+      const guarded = new Hono();
+      guarded.use(
+        resourcePath,
+        createBearerAuthMiddleware(store, config, resourcePath)
+      );
+      guarded.post(resourcePath, (c) => c.json({ ok: true }));
+
+      const res = await guarded.request(resourcePath, { method: 'POST' });
+
+      expect(res.status).toBe(401);
+      expect(res.headers.get('www-authenticate')).toBe(
+        `Bearer resource_metadata="https://mcp.example.com${metadataPath}"`
+      );
+    }
+  );
+
   it('returns 401 for non-Bearer auth', async () => {
     const res = await app.request('/mcp', {
       method: 'POST',

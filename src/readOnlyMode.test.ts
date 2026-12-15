@@ -26,6 +26,8 @@ const names = (tools: ListedTool[]) => tools.map((tool) => tool.name);
 const readOnlyNames = (tools: ListedTool[]) =>
   names(tools.filter((tool) => tool.annotations?.readOnlyHint === true));
 
+type RequestOptions = { path?: string; headers?: Record<string, string> };
+
 describe('read-only mode over HTTP', () => {
   const shutdowns: (() => Promise<void>)[] = [];
 
@@ -78,9 +80,9 @@ describe('read-only mode over HTTP', () => {
     port: number,
     method: string,
     params: Record<string, unknown>,
-    headers: Record<string, string> = {}
+    { path = '/mcp', headers = {} }: RequestOptions = {}
   ) => {
-    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -101,8 +103,8 @@ describe('read-only mode over HTTP', () => {
     return res.json();
   };
 
-  const listTools = async (port: number, headers?: Record<string, string>) => {
-    const { result } = await request(port, 'tools/list', {}, headers);
+  const listTools = async (port: number, options?: RequestOptions) => {
+    const { result } = await request(port, 'tools/list', {}, options);
     return result as { tools: ListedTool[]; cacheScope?: string };
   };
 
@@ -144,7 +146,7 @@ describe('read-only mode over HTTP', () => {
     const port = await start({ readOnly: false });
     const full = await listTools(port);
     const { tools, cacheScope } = await listTools(port, {
-      'x-mcp-readonly': 'true',
+      headers: { 'x-mcp-readonly': 'true' },
     });
 
     expect(names(tools)).toEqual(readOnlyNames(full.tools));
@@ -155,7 +157,7 @@ describe('read-only mode over HTTP', () => {
     const port = await start({ readOnly: true });
     const full = await listTools(await start({ readOnly: false }));
     const { tools, cacheScope } = await listTools(port, {
-      'x-mcp-readonly': 'false',
+      headers: { 'x-mcp-readonly': 'false' },
     });
 
     expect(names(tools)).toEqual(readOnlyNames(full.tools));
@@ -168,12 +170,59 @@ describe('read-only mode over HTTP', () => {
       port,
       'tools/call',
       { name: 'delete_issue', arguments: { issueKey: 'PROJ-1' } },
-      { 'x-mcp-readonly': 'true' }
+      { headers: { 'x-mcp-readonly': 'true' } }
     );
 
     expect(error).toMatchObject({
       code: -32602,
       message: 'Tool delete_issue not found',
+    });
+  });
+
+  describe('at /mcp/readonly', () => {
+    it('serves only read-only tools', async () => {
+      const port = await start({ readOnly: false });
+      const full = await listTools(port);
+      const { tools, cacheScope } = await listTools(port, {
+        path: '/mcp/readonly',
+      });
+
+      expect(names(tools)).toEqual(readOnlyNames(full.tools));
+      expect(cacheScope).toBe('private');
+    });
+
+    it('stays read-only when X-MCP-Readonly asks for writes', async () => {
+      const port = await start({ readOnly: false });
+      const full = await listTools(port);
+      const { tools } = await listTools(port, {
+        path: '/mcp/readonly',
+        headers: { 'x-mcp-readonly': 'false' },
+      });
+
+      expect(names(tools)).toEqual(readOnlyNames(full.tools));
+    });
+
+    it('refuses a write tool', async () => {
+      const port = await start({ readOnly: false });
+      const { error } = await request(
+        port,
+        'tools/call',
+        { name: 'delete_issue', arguments: { issueKey: 'PROJ-1' } },
+        { path: '/mcp/readonly' }
+      );
+
+      expect(error).toMatchObject({
+        code: -32602,
+        message: 'Tool delete_issue not found',
+      });
+    });
+
+    it('leaves /mcp serving write tools', async () => {
+      const port = await start({ readOnly: false });
+      await listTools(port, { path: '/mcp/readonly' });
+      const { tools } = await listTools(port);
+
+      expect(names(tools)).toContain('delete_issue');
     });
   });
 });

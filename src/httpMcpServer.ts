@@ -9,11 +9,11 @@ import {
 } from '@modelcontextprotocol/hono';
 import type { AuthInfo } from '@modelcontextprotocol/server';
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import type { BacklogOAuthConfig } from './auth/backlogOAuthConfig.js';
 import type { TokenStore } from './auth/tokenStore.js';
 import { logger } from './utils/logger.js';
-import { parseReadOnlyValue } from './utils/readOnly.js';
+import { parseReadOnlyValue, readOnlyMcpPath } from './utils/readOnly.js';
 import type { BacklogMCPServer } from './utils/wrapServerWithToolRegistry.js';
 
 type RunHttpMcpServerOptions = {
@@ -38,6 +38,14 @@ const LOCALHOST_BINDS = ['127.0.0.1', 'localhost', '::1'];
 
 const READ_ONLY_HEADER = 'X-MCP-Readonly';
 
+type Env = { Variables: { authInfo?: AuthInfo } };
+
+const withReadOnlyHeader = (request: Request): Request => {
+  const headers = new Headers(request.headers);
+  headers.set(READ_ONLY_HEADER, 'true');
+  return new Request(request, { headers });
+};
+
 export const runHttpMcpServer = async (
   options: RunHttpMcpServerOptions
 ): Promise<HttpMcpServerHandle> => {
@@ -61,9 +69,10 @@ export const runHttpMcpServer = async (
     );
   }
 
-  const app = new Hono<{ Variables: { authInfo?: AuthInfo } }>();
+  const app = new Hono<Env>();
   const isLocalhostBind = LOCALHOST_BINDS.includes(host);
   const oauthEnabled = !!(oauthConfig && tokenStore);
+  const readOnlyPath = readOnlyMcpPath(mcpPath);
 
   // Before the Host/Origin guards: an LB health check (AWS ALB) sends the target
   // address as `Host`, so a guarded /health could only answer 403. Exempting it
@@ -95,10 +104,10 @@ export const runHttpMcpServer = async (
       await import('./auth/bearerAuthMiddleware.js');
 
     app.route('/', createOAuthRoutes(oauthConfig, tokenStore, mcpPath));
-    app.use(
-      mcpPath,
-      createBearerAuthMiddleware(tokenStore, oauthConfig, mcpPath)
-    );
+    // Tokens are not bound to a resource: one issued for either path works on both.
+    for (const path of [mcpPath, readOnlyPath]) {
+      app.use(path, createBearerAuthMiddleware(tokenStore, oauthConfig, path));
+    }
   }
 
   // MCP 2026-07-28 removed protocol sessions, so a fresh server is built per
@@ -118,11 +127,14 @@ export const runHttpMcpServer = async (
 
   // The bearer middleware owns the OAuth request context: it scopes the access
   // token around this dispatch and converts a Backlog rejection into a 401.
-  app.all(mcpPath, async (c) => {
+  const serveMcp = async (c: Context<Env>, readOnlyByPath: boolean) => {
     const authInfo = oauthEnabled ? c.get('authInfo') : undefined;
 
     try {
-      return await mcpHandler.fetch(c.req.raw, { authInfo });
+      const request = readOnlyByPath
+        ? withReadOnlyHeader(c.req.raw)
+        : c.req.raw;
+      return await mcpHandler.fetch(request, { authInfo });
     } catch (error) {
       logger.error({ err: error }, 'Error handling MCP request');
       return c.json(
@@ -134,7 +146,11 @@ export const runHttpMcpServer = async (
         500
       );
     }
-  });
+  };
+
+  app.all(mcpPath, (c) => serveMcp(c, false));
+  // The URL wins over the client's X-MCP-Readonly, as in github-mcp-server.
+  app.all(readOnlyPath, (c) => serveMcp(c, true));
 
   const httpServer = await new Promise<Server>((resolve, reject) => {
     const srv = serve({ fetch: app.fetch, port, hostname: host }, () =>

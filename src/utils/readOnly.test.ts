@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vite-plus/test';
 import yargs from 'yargs';
-import { parseReadOnlyValue, readOnlyCliOption } from './readOnly.js';
+import {
+  parseReadOnlyValue,
+  readOnlyCliOption,
+  readOnlyMcpPath,
+} from './readOnly.js';
 
 describe('parseReadOnlyValue', () => {
   it.each(['true', 'TRUE', '1', 'yes', 'on', 'readonly', ' true '])(
@@ -24,6 +28,16 @@ describe('parseReadOnlyValue', () => {
     undefined,
   ])('reads %j as false', (value) => {
     expect(parseReadOnlyValue(value)).toBe(false);
+  });
+});
+
+describe('readOnlyMcpPath', () => {
+  it.each([
+    ['/mcp', '/mcp/readonly'],
+    ['/mcp/', '/mcp/readonly'],
+    ['/', '/readonly'],
+  ])('serves %j read-only at %j', (mcpPath, expected) => {
+    expect(readOnlyMcpPath(mcpPath)).toBe(expected);
   });
 });
 

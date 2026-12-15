@@ -14,9 +14,9 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 export function createBearerAuthMiddleware(
   store: TokenStore,
   config: BacklogOAuthConfig,
-  mcpPath: string
+  resourcePath: string
 ): MiddlewareHandler {
-  const prmPath = mcpPath === '/' ? '' : mcpPath;
+  const prmPath = resourcePath === '/' ? '' : resourcePath;
   const resourceMetadataUrl = `${config.serverBaseUrl}/.well-known/oauth-protected-resource${prmPath}`;
 
   const wwwAuthenticate = (description?: string): string =>

@@ -7,6 +7,11 @@ const FALSE_VALUES = ['', 'false', '0', 'no', 'off', 'n', 'f'];
 export const parseReadOnlyValue = (value: string | null | undefined): boolean =>
   !FALSE_VALUES.includes((value ?? '').trim().toLowerCase());
 
+// Served like github-mcp-server's `/readonly`, for clients that can register a
+// URL but cannot send X-MCP-Readonly.
+export const readOnlyMcpPath = (mcpPath: string): string =>
+  `${mcpPath.replace(/\/+$/, '')}/readonly`;
+
 const parseCliValue = (value: string | boolean): boolean =>
   typeof value === 'boolean'
     ? value
@@ -20,7 +25,7 @@ export const readOnlyCliOption = {
   // server that writes.
   alias: 'readonly',
   describe:
-    'Register only read-only tools (defaults to READ_ONLY). Over HTTP, a request can also ask for this with the X-MCP-Readonly header, but cannot turn it off',
+    'Register only read-only tools (defaults to READ_ONLY). Over HTTP, a request can also ask for this with the X-MCP-Readonly header or the <path>/readonly URL, but cannot turn it off',
   // A repeated flag arrives as an array; any occurrence asking for read-only wins.
   coerce: (value: string | boolean | (string | boolean)[]): boolean =>
     [value].flat().some(parseCliValue),
